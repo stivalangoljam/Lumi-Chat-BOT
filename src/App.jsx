@@ -6,11 +6,13 @@ import {
   ChevronDown,
   ChevronUp,
   Code2,
+  Download,
   Headphones,
   KeyRound,
   Languages,
   Lightbulb,
   MessageSquarePlus,
+  Share,
   Sparkles,
   Square,
   Trash2,
@@ -82,13 +84,14 @@ export default function App() {
     byokKey,
     selectedModelId,
     voicePersonaId,
+    selectedVoiceURI,
     freeMessagesUsed,
     freeMessagesRemaining,
     hasByok,
     actions,
   } = useChatStore();
 
-  const [view, setView] = useState('welcome'); // 'welcome' | 'home' | 'chat'
+  const [view, setView] = useState('welcome');
   const [composerText, setComposerText] = useState('');
   const [historyFilter, setHistoryFilter] = useState('All');
   const [isGenerating, setIsGenerating] = useState(false);
@@ -96,6 +99,9 @@ export default function App() {
   const [chatHeadCollapsed, setChatHeadCollapsed] = useState(false);
   const [personaPopoverOpen, setPersonaPopoverOpen] = useState(false);
   const [chatError, setChatError] = useState('');
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
+  const [isInstalled, setIsInstalled] = useState(false);
+  const [showIosInstallTip, setShowIosInstallTip] = useState(false);
 
   const [unlockModalState, setUnlockModalState] = useState({
     open: false,
@@ -108,6 +114,48 @@ export default function App() {
   const happyTimerRef = useRef(null);
   const sendMessageRef = useRef(null);
 
+  const isIOS =
+    typeof navigator !== 'undefined' &&
+    /iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const standalone =
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      window.navigator?.standalone === true;
+    setIsInstalled(standalone);
+
+    const handleBeforeInstall = (e) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e);
+    };
+    const handleAppInstalled = () => {
+      setIsInstalled(true);
+      setDeferredInstallPrompt(null);
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, []);
+
+  const handleInstallApp = useCallback(async () => {
+    if (deferredInstallPrompt) {
+      deferredInstallPrompt.prompt();
+      const result = await deferredInstallPrompt.userChoice.catch(() => null);
+      if (result?.outcome === 'accepted') {
+        setDeferredInstallPrompt(null);
+      }
+      return;
+    }
+    if (isIOS) {
+      setShowIosInstallTip((v) => !v);
+    }
+  }, [deferredInstallPrompt, isIOS]);
+
   const triggerHappyBurst = useCallback(() => {
     setHappyBurst(true);
     if (happyTimerRef.current) clearTimeout(happyTimerRef.current);
@@ -116,8 +164,9 @@ export default function App() {
 
   const voice = useVoiceEngine({
     personaId: voicePersonaId,
+    selectedVoiceURI,
     onFinalTranscript: (transcript) => {
-      sendMessageRef.current?.(transcript, { fromVoice: true });
+      sendMessageRef.current?.(transcript, { fromVoice: true, clearComposer: false });
     },
   });
 
@@ -151,13 +200,20 @@ export default function App() {
   );
 
   const handleSendMessage = useCallback(
-    async (rawText, { fromVoice = false, categoryHint = null, forceNewSession = false } = {}) => {
+    async (
+      rawText,
+      {
+        fromVoice = false,
+        categoryHint = null,
+        forceNewSession = false,
+        clearComposer = true,
+      } = {}
+    ) => {
       const text = (rawText ?? composerText).trim();
       if (!text || isGenerating) return;
 
       const activeModel = getModelById(selectedModelId);
 
-      // Gate: non-demo models require BYOK
       if (activeModel.requiresOwnKey && !hasByok) {
         if (voice.handsFree) voice.setHandsFree(false);
         openUnlockModal(
@@ -167,7 +223,6 @@ export default function App() {
         return;
       }
 
-      // Gate: free demo limit reached without BYOK
       if (!hasByok && freeMessagesRemaining <= 0) {
         if (voice.handsFree) voice.setHandsFree(false);
         openUnlockModal(
@@ -178,7 +233,9 @@ export default function App() {
       }
 
       setChatError('');
-      if (!rawText) setComposerText('');
+      if (clearComposer) {
+        setComposerText('');
+      }
 
       let targetSession = forceNewSession ? null : activeSession;
       if (!targetSession) {
@@ -229,6 +286,7 @@ export default function App() {
           message: text,
           history: historyBeforeSend,
           modelId: activeModel.id,
+          responseLanguage: voice.selectedVoiceLang,
           signal: controller.signal,
           onToken: (delta, fullText) => {
             actions.updateMessageContent(targetSession.id, aiMsg.id, fullText);
@@ -325,21 +383,18 @@ export default function App() {
     voice.stopAll();
   }, [voice]);
 
-  // Auto-scroll chat messages
   useEffect(() => {
     if (view === 'chat') {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [view, activeSession?.messages?.length, activeSession?.messages?.at(-1)?.content]);
 
-  // Cleanup timer
   useEffect(() => {
     return () => {
       if (happyTimerRef.current) clearTimeout(happyTimerRef.current);
     };
   }, []);
 
-  // Derive 3D Mascot emotional state
   const mascotState = useMemo(() => {
     if (voice.isListening) return 'listening';
     if (isGenerating && !voice.isSpeaking) return 'thinking';
@@ -356,14 +411,13 @@ export default function App() {
 
   const currentModel = getModelById(selectedModelId);
   const currentPersona = getPersonaById(voicePersonaId);
+  const canShowInstallButton = !isInstalled && (Boolean(deferredInstallPrompt) || isIOS);
 
   return (
     <div className="min-h-screen bg-[#F4F5F7] text-[#18181B]">
-      {/* VIEW 1: WELCOME */}
       {view === 'welcome' && (
         <main className="mx-auto flex min-h-screen max-w-xl flex-col items-center justify-center px-6 py-12 text-center">
           <div className="relative mb-6 flex flex-col items-center">
-            {/* Floating "Hello!" speech pill */}
             <div className="mb-1 inline-flex items-center gap-1.5 rounded-full border border-black/[0.06] bg-white px-4 py-1.5 text-sm font-medium text-[#18181B] shadow-card">
               <span className="aurora-gradient h-2 w-2 rounded-full" />
               Hello!
@@ -399,11 +453,9 @@ export default function App() {
         </main>
       )}
 
-      {/* VIEW 2: HOME */}
       {view === 'home' && (
         <div className="mx-auto flex min-h-screen max-w-3xl flex-col px-4 pb-32 pt-6 sm:px-6">
-          {/* Top Greeting & Model/Key Pill */}
-          <header className="flex items-start justify-between gap-4">
+          <header className="flex items-start justify-between gap-3">
             <div>
               <p className="text-sm font-medium text-[#18181B]/55">Hi, User</p>
               <h1 className="font-display mt-0.5 text-2xl font-bold text-[#18181B] sm:text-[28px]">
@@ -411,18 +463,46 @@ export default function App() {
               </h1>
             </div>
 
-            <button
-              type="button"
-              onClick={() => openUnlockModal('', false)}
-              className="inline-flex shrink-0 items-center gap-2 rounded-full border border-black/[0.06] bg-white px-3.5 py-2 text-xs font-medium text-[#18181B] shadow-card transition hover:shadow-cardHover active:scale-[0.98]"
-            >
-              <KeyRound className="h-3.5 w-3.5 text-[#8B5CF6]" />
-              <span className="hidden sm:inline">{currentModel.label}</span>
-              <span className="sm:hidden">Settings</span>
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              {canShowInstallButton && (
+                <button
+                  type="button"
+                  onClick={handleInstallApp}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.06] bg-white px-3.5 py-2 text-xs font-medium text-[#18181B] shadow-card transition hover:shadow-cardHover active:scale-[0.98]"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#8B5CF6]" />
+                  <span>Install</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => openUnlockModal('', false)}
+                className="inline-flex items-center gap-2 rounded-full border border-black/[0.06] bg-white px-3.5 py-2 text-xs font-medium text-[#18181B] shadow-card transition hover:shadow-cardHover active:scale-[0.98]"
+              >
+                <KeyRound className="h-3.5 w-3.5 text-[#8B5CF6]" />
+                <span className="hidden sm:inline">{currentModel.label}</span>
+                <span className="sm:hidden">Settings</span>
+              </button>
+            </div>
           </header>
 
-          {/* Hero Banner with 3D Mascot & Free Demo Pill */}
+          {showIosInstallTip && isIOS && !isInstalled && (
+            <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-[#8B5CF6]/25 bg-white px-4 py-2.5 text-xs text-[#18181B]/80 shadow-card">
+              <span className="flex items-center gap-2">
+                <Share className="h-3.5 w-3.5 shrink-0 text-[#8B5CF6]" />
+                In Safari, tap <strong>Share</strong> then <strong>Add to Home Screen</strong> to install Lumi.
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowIosInstallTip(false)}
+                className="font-medium text-[#8B5CF6]"
+              >
+                OK
+              </button>
+            </div>
+          )}
+
           <section className="relative mt-6 overflow-hidden rounded-[24px] border border-black/[0.05] bg-white p-5 shadow-card sm:p-6">
             <div
               aria-hidden="true"
@@ -489,7 +569,6 @@ export default function App() {
             </div>
           </section>
 
-          {/* Horizontally Scrollable Quick-Prompt Cards */}
           <section className="mt-7">
             <h2 className="font-display mb-3 text-sm font-semibold text-[#18181B]/75">
               Quick Prompts
@@ -505,6 +584,7 @@ export default function App() {
                       handleSendMessage(item.prompt, {
                         categoryHint: item.category,
                         forceNewSession: true,
+                        clearComposer: false,
                       })
                     }
                     className="flex w-56 shrink-0 flex-col items-start rounded-[24px] border border-black/[0.05] bg-white p-4 text-left shadow-card transition hover:-translate-y-0.5 hover:shadow-cardHover active:scale-[0.98]"
@@ -524,7 +604,6 @@ export default function App() {
             </div>
           </section>
 
-          {/* Chat History List with Filter Pills */}
           <section className="mt-7">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-sm font-semibold text-[#18181B]/75">
@@ -607,19 +686,24 @@ export default function App() {
             )}
           </section>
 
-          {/* Floating Bottom Composer */}
           <div className="fixed inset-x-0 bottom-0 z-30 bg-gradient-to-t from-[#F4F5F7] via-[#F4F5F7]/90 to-transparent pb-4 pt-6">
             <div className="mx-auto max-w-3xl px-4 sm:px-6">
               <ComposerBar
                 value={composerText}
                 onChange={setComposerText}
-                onSubmit={() => handleSendMessage(composerText, { forceNewSession: true })}
+                onSubmit={() =>
+                  handleSendMessage(composerText, {
+                    forceNewSession: true,
+                    clearComposer: true,
+                  })
+                }
                 isListening={voice.isListening}
                 isGenerating={isGenerating}
                 isSpeaking={voice.isSpeaking}
                 handsFree={voice.handsFree}
                 sttSupported={voice.sttSupported}
                 isSecure={voice.isSecure}
+                isIOS={voice.isIOS}
                 interimTranscript={voice.interimTranscript}
                 waveformBars={voice.waveformBars}
                 onToggleMic={() => {
@@ -634,10 +718,8 @@ export default function App() {
         </div>
       )}
 
-      {/* VIEW 3: CHAT */}
       {view === 'chat' && (
         <div className="mx-auto flex h-screen max-w-3xl flex-col px-3 sm:px-6">
-          {/* Top Chat Header */}
           <header className="flex shrink-0 items-center justify-between gap-2 py-3.5">
             <div className="flex min-w-0 items-center gap-2">
               <button
@@ -663,7 +745,6 @@ export default function App() {
             </div>
 
             <div className="relative flex shrink-0 items-center gap-1.5">
-              {/* Hands-Free Loop Toggle */}
               {voice.sttSupported && voice.isSecure && (
                 <button
                   type="button"
@@ -682,7 +763,6 @@ export default function App() {
                 </button>
               )}
 
-              {/* Voice Persona Popover Button */}
               <button
                 type="button"
                 onClick={() => setPersonaPopoverOpen((v) => !v)}
@@ -690,9 +770,13 @@ export default function App() {
               >
                 <Volume2 className="h-3.5 w-3.5 text-[#8B5CF6]" />
                 <span>{currentPersona.name}</span>
+                {voice.selectedVoiceLang && (
+                  <span className="rounded-full bg-[#8B5CF6]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#8B5CF6]">
+                    {voice.selectedVoiceLang}
+                  </span>
+                )}
               </button>
 
-              {/* Settings / BYOK Button */}
               <button
                 type="button"
                 onClick={() => openUnlockModal('', false)}
@@ -707,13 +791,15 @@ export default function App() {
                 onClose={() => setPersonaPopoverOpen(false)}
                 selectedPersonaId={voicePersonaId}
                 onSelectPersona={(id) => actions.setVoicePersonaId(id)}
-                onPreviewPersona={(id) => voice.previewPersona(id)}
+                selectedVoiceURI={selectedVoiceURI}
+                onSelectVoiceURI={(uri) => actions.setSelectedVoiceURI(uri)}
+                availableVoices={voice.availableVoices}
+                onPreviewPersona={(id, uri) => voice.previewPersona(id, uri)}
                 ttsSupported={voice.ttsSupported}
               />
             </div>
           </header>
 
-          {/* Collapsible Mini 3D Head Card */}
           <div className="shrink-0 pb-2">
             <div className="rounded-[24px] border border-black/[0.05] bg-white px-4 py-2 shadow-card">
               <div className="flex items-center justify-between">
@@ -772,7 +858,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Voice or Chat Error Notice */}
           {(voice.voiceError || chatError) && (
             <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
               <span>{voice.voiceError || chatError}</span>
@@ -789,7 +874,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Message List */}
           <main className="no-scrollbar flex-1 space-y-4 overflow-y-auto py-3">
             {(!activeSession || activeSession.messages.length === 0) && (
               <div className="flex h-full flex-col items-center justify-center py-8 text-center">
@@ -873,18 +957,18 @@ export default function App() {
             <div ref={messagesEndRef} />
           </main>
 
-          {/* Bottom Composer */}
           <footer className="shrink-0 pb-4 pt-2">
             <ComposerBar
               value={composerText}
               onChange={setComposerText}
-              onSubmit={() => handleSendMessage(composerText)}
+              onSubmit={() => handleSendMessage(composerText, { clearComposer: true })}
               isListening={voice.isListening}
               isGenerating={isGenerating}
               isSpeaking={voice.isSpeaking}
               handsFree={voice.handsFree}
               sttSupported={voice.sttSupported}
               isSecure={voice.isSecure}
+              isIOS={voice.isIOS}
               interimTranscript={voice.interimTranscript}
               waveformBars={voice.waveformBars}
               onToggleMic={voice.toggleListening}
@@ -894,7 +978,6 @@ export default function App() {
         </div>
       )}
 
-      {/* BYOK & Model Settings Modal */}
       <UnlockModal
         isOpen={unlockModalState.open}
         onClose={closeUnlockModal}

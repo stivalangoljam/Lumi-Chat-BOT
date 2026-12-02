@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { ArrowUp, Mic, MicOff, Square } from 'lucide-react';
 
 export default function ComposerBar({
@@ -11,6 +11,7 @@ export default function ComposerBar({
   handsFree,
   sttSupported,
   isSecure,
+  isIOS,
   interimTranscript,
   waveformBars = [],
   onToggleMic,
@@ -18,6 +19,12 @@ export default function ComposerBar({
   placeholder = 'Ask anything, or tap the mic…',
 }) {
   const inputRef = useRef(null);
+
+  useEffect(() => {
+    if (!value && inputRef.current) {
+      inputRef.current.style.height = 'auto';
+    }
+  }, [value]);
 
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -33,19 +40,19 @@ export default function ComposerBar({
 
   return (
     <div className="w-full">
-      {/* Text-only fallback notice when SpeechRecognition or HTTPS is unavailable */}
       {showVoiceUnsupportedNotice && (
         <div className="mb-2 flex items-center justify-center">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.05] bg-white/90 px-3 py-1 text-[11.5px] text-[#18181B]/60 shadow-sm">
-            <MicOff className="h-3 w-3" />
+            <MicOff className="h-3 w-3 shrink-0" />
             {!isSecure
               ? 'Voice requires HTTPS — text mode active'
-              : 'Voice input unsupported in this browser — text mode active'}
+              : isIOS
+              ? 'Use the mic key on your iOS keyboard, or open in Safari for hands-free'
+              : 'Mic unavailable in this browser — use text or OS dictation'}
           </span>
         </div>
       )}
 
-      {/* Live Waveform Overlay Pill while Recording */}
       {isListening && (
         <div className="mb-2.5 flex items-center justify-between gap-3 rounded-full border border-[#EC4899]/25 bg-white px-4 py-2 shadow-card">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -69,7 +76,6 @@ export default function ComposerBar({
         </div>
       )}
 
-      {/* Floating Bottom Composer Pill */}
       <div className="flex items-end gap-2 rounded-[28px] border border-black/[0.06] bg-white p-2 shadow-composer">
         <textarea
           ref={inputRef}
@@ -118,12 +124,7 @@ export default function ComposerBar({
           <button
             type="button"
             disabled={!value.trim() || isGenerating}
-            onClick={() => {
-              if (inputRef.current) {
-                inputRef.current.style.height = 'auto';
-              }
-              onSubmit?.();
-            }}
+            onClick={() => onSubmit?.()}
             aria-label="Send message"
             className={`flex h-10 w-10 items-center justify-center rounded-full transition active:scale-[0.98] ${
               value.trim() && !isGenerating

@@ -1,7 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { DEFAULT_MODEL_ID, getModelById } from '../config/models.js';
 
-const SYSTEM_INSTRUCTION =
+const BASE_SYSTEM_INSTRUCTION =
   'You are Lumi, a warm, concise, and helpful AI voice and text assistant. ' +
   'Keep spoken-friendly responses natural, clear, and well-structured without unnecessary filler.';
 
@@ -95,10 +95,16 @@ function normalizeHistory(history = []) {
     }));
 }
 
+function buildSystemInstruction(responseLanguage = '') {
+  if (!responseLanguage) return BASE_SYSTEM_INSTRUCTION;
+  return `${BASE_SYSTEM_INSTRUCTION} The user has selected voice language "${responseLanguage}". Reply naturally in that language using its native script unless the user explicitly asks for another language.`;
+}
+
 export async function streamDemoChat({
   message,
   history = [],
   modelId = DEFAULT_MODEL_ID,
+  responseLanguage = '',
   onToken,
   onMeta,
   signal,
@@ -113,6 +119,7 @@ export async function streamDemoChat({
         content: h.content,
       })),
       model: modelId,
+      responseLanguage,
     }),
     signal,
   });
@@ -154,9 +161,7 @@ export async function streamDemoChat({
     buffer = events.pop() || '';
 
     for (const rawEvent of events) {
-      const lines = rawEvent
-        .split('\n')
-        .filter((line) => line.startsWith('data:'));
+      const lines = rawEvent.split('\n').filter((line) => line.startsWith('data:'));
 
       for (const line of lines) {
         const jsonStr = line.slice(5).trim();
@@ -196,6 +201,7 @@ export async function streamByokChat({
   message,
   history = [],
   modelId = DEFAULT_MODEL_ID,
+  responseLanguage = '',
   onToken,
   signal,
 }) {
@@ -217,7 +223,7 @@ export async function streamByokChat({
       model: modelId,
       contents,
       config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
+        systemInstruction: buildSystemInstruction(responseLanguage),
         maxOutputTokens: MAX_OUTPUT_TOKENS,
         temperature: 0.7,
       },
@@ -248,6 +254,7 @@ export async function streamChat({
   message,
   history = [],
   modelId = DEFAULT_MODEL_ID,
+  responseLanguage = '',
   onToken,
   onMeta,
   signal,
@@ -260,6 +267,7 @@ export async function streamChat({
       message,
       history,
       modelId: modelMeta.id,
+      responseLanguage,
       onToken,
       signal,
     });
@@ -276,6 +284,7 @@ export async function streamChat({
     message,
     history,
     modelId: DEFAULT_MODEL_ID,
+    responseLanguage,
     onToken,
     onMeta,
     signal,

@@ -7,13 +7,12 @@ const MAX_MESSAGE_LENGTH = 4000;
 const MAX_HISTORY_TURNS = 20;
 const MAX_TURN_LENGTH = 4000;
 const MAX_OUTPUT_TOKENS = 1024;
-const RATE_LIMIT_WINDOW_SECONDS = 60 * 60 * 24 * 30; // 30 days
+const RATE_LIMIT_WINDOW_SECONDS = 60 * 60 * 24 * 30;
 
-const SYSTEM_INSTRUCTION =
+const BASE_SYSTEM_INSTRUCTION =
   'You are Lumi, a warm, concise, and helpful AI voice and text assistant. ' +
   'Keep spoken-friendly responses natural, clear, and well-structured without unnecessary filler.';
 
-// Best-effort in-memory fallback (NOT reliable across serverless instances).
 const memoryRateMap = new Map();
 
 let redisClient = null;
@@ -41,29 +40,19 @@ function getClientIp(req) {
 
 function isOriginAllowed(req) {
   const origin = req.headers.origin;
-  if (!origin) {
-    return true;
-  }
+  if (!origin) return true;
 
   const configured = process.env.ALLOWED_ORIGINS;
   if (configured && configured.trim().length > 0) {
-    const allowedList = configured
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const allowedList = configured.split(',').map((s) => s.trim()).filter(Boolean);
     return allowedList.includes(origin);
   }
 
   try {
     const originUrl = new URL(origin);
     const host = req.headers.host || '';
-    if (originUrl.host === host) {
-      return true;
-    }
-    if (
-      originUrl.hostname === 'localhost' ||
-      originUrl.hostname === '127.0.0.1'
-    ) {
+    if (originUrl.host === host) return true;
+    if (originUrl.hostname === 'localhost' || originUrl.hostname === '127.0.0.1') {
       return true;
     }
   } catch {
@@ -83,11 +72,7 @@ async function checkAndIncrementRateLimit(ip) {
       await redis.expire(key, RATE_LIMIT_WINDOW_SECONDS);
     }
     const remaining = Math.max(0, FREE_DEMO_LIMIT - count);
-    return {
-      allowed: count <= FREE_DEMO_LIMIT,
-      count,
-      remaining,
-    };
+    return { allowed: count <= FREE_DEMO_LIMIT, count, remaining };
   }
 
   const now = Date.now();
@@ -97,11 +82,7 @@ async function checkAndIncrementRateLimit(ip) {
       count: 1,
       expiresAt: now + RATE_LIMIT_WINDOW_SECONDS * 1000,
     });
-    return {
-      allowed: true,
-      count: 1,
-      remaining: FREE_DEMO_LIMIT - 1,
-    };
+    return { allowed: true, count: 1, remaining: FREE_DEMO_LIMIT - 1 };
   }
 
   entry.count += 1;
@@ -123,7 +104,7 @@ function validateAndNormalizePayload(body) {
     return { error: 'Request body must be a JSON object.' };
   }
 
-  const { message, history = [], model } = body;
+  const { message, history = [], model, responseLanguage = '' } = body;
 
   if (model && model !== DEFAULT_DEMO_MODEL) {
     return {
@@ -176,7 +157,12 @@ function validateAndNormalizePayload(body) {
     parts: [{ text: message.trim() }],
   });
 
-  return { contents };
+  const safeLang =
+    typeof responseLanguage === 'string' && /^[a-zA-Z0-9-]{2,20}$/.test(responseLanguage.trim())
+      ? responseLanguage.trim()
+      : '';
+
+  return { contents, safeLang };
 }
 
 export default async function handler(req, res) {
@@ -222,7 +208,7 @@ export default async function handler(req, res) {
   let rateStatus;
   try {
     rateStatus = await checkAndIncrementRateLimit(ip);
-  } catch (err) {
+  } catch {
     return sendJsonError(
       res,
       500,
@@ -250,13 +236,17 @@ export default async function handler(req, res) {
     Connection: 'keep-alive',
   });
 
+  const systemInstruction = validation.safeLang
+    ? `${BASE_SYSTEM_INSTRUCTION} The user has selected voice language "${validation.safeLang}". Reply naturally in that language using its native script unless the user explicitly asks for another language.`
+    : BASE_SYSTEM_INSTRUCTION;
+
   try {
     const ai = new GoogleGenAI({ apiKey });
     const stream = await ai.models.generateContentStream({
       model: DEFAULT_DEMO_MODEL,
       contents: validation.contents,
       config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
+        systemInstruction,
         maxOutputTokens: MAX_OUTPUT_TOKENS,
         temperature: 0.7,
       },
