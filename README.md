@@ -2,6 +2,8 @@
 
 A Voice-to-Voice and Text-to-Text AI chatbot powered by the Google Gemini API (`@google/genai`), featuring a procedural 3D animated robot-orb mascot built with React Three Fiber, multilingual Web Speech voice personas, and a 5-message free demo with Bring-Your-Own-Key (BYOK) support.
 
+🔗 **Live Demo:** [https://lumi-chat-bot.vercel.app](https://lumi-chat-bot.vercel.app)
+
 ## Features
 - **3D Procedural Mascot Orb:** Custom GLSL aurora shader with 5 morphing states (`idle`, `listening`, `thinking`, `speaking`, `happy`) and a CSS fallback if WebGL is unavailable.
 - **Voice-to-Voice & Hands-Free Mode:** Live mic waveform visualizer, sentence-by-sentence streaming TTS, 4 voice personas (`Nova`, `Atlas`, `Echo`, `Pixel`), and a system language/voice selector (supports Hindi, Spanish, Japanese, English, and more).
@@ -24,3 +26,4 @@ npm install
 echo "GEMINI_API_KEY=your_google_ai_studio_key" > .env.local
 npx vercel dev
 ```
+
